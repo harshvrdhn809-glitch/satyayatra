@@ -370,6 +370,10 @@ def approval_wait_hours():
     return cfg.num("schedule", "approval_wait_hours", 6)
 
 
+def approval_grace_minutes():
+    return cfg.num("schedule", "approval_grace_minutes", 30)
+
+
 def release_stuck_approval():
     """Bina jawab wali video poore channel ko rok deti hai - use chhod do.
 
@@ -387,6 +391,11 @@ def release_stuck_approval():
     """
     hrs = approval_wait_hours()
     if hrs <= 0:
+        return
+    # Lambe sannaate ke baad (cloud par run ke beech koi nahi sunta, kabhi
+    # 13 ghante tak - 23 Oct 2026) run shuru hote hi video chhod dena galat
+    # tha: aapko dabane ka mauka hi nahi mila. Pehle kuch der suno.
+    if sy_telegram.listened_minutes() < approval_grace_minutes():
         return
     for r in st.by_status("awaiting"):
         if st.waiting_hours(r) < hrs:

@@ -1887,7 +1887,10 @@ def _stage_wait(job, deadline):
         st.kv_set(JOB_KEY, None)         # faisla ho chuka
         return False
     hrs = approval_wait_hours()
-    if hrs > 0 and time.time() - float(job.get("sent_at") or 0) > hrs * 3600:
+    # sy_main.release_stuck_approval jaisa: lambe sannaate ke baad pehle
+    # kuch der suno, phir chhodo.
+    if (hrs > 0 and time.time() - float(job.get("sent_at") or 0) > hrs * 3600
+            and _tg().listened_minutes() >= cfg.num("schedule", "approval_grace_minutes", 30)):
         st.update(sid, status="expired",
                   error="lambi video par %.0f ghante tak jawab nahi aaya" % hrs)
         _drop_files(story)

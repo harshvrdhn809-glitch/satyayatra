@@ -27,9 +27,15 @@ ke cache mein jaata hai.
 
 Laptop se farq:
 
-- **Button ka jawab turant nahi.** Aapka button dabana agli run mein
-  uthta hai. Zyada se zyada ~20–30 minute lagte hain, kyunki GitHub ki
-  ghadi aksar 5–15 minute der se chalti hai.
+- **Button tabhi chalta hai jab koi run chal rahi ho.** Run ke beech
+  koi Telegram nahi sunta. GitHub `*/20` wali scheduled run aksar 3-5
+  ghante mein ek hi chalata hai, isliye har run ~3 ghante (teen hisse x
+  60 minute) chalti hai, aur us beech GitHub agli run katar mein rakhta
+  hai. Run ke beech dabaya hua button khota nahi - Telegram use 24 ghante
+  rakhta hai, agli run sabse pehle wahi padhti hai.
+- **Laptop wala SatyaYatra band rakhiye.** Wo chalu ho to wahi bot ke
+  button kheench leta hai (uske paas cloud ki video ka hisaab nahi, to wo
+  chup-chaap chhod deta hai) - aur cloud ko kuch milta hi nahi.
 - **`/naya` aur `/dobara` ki zaroorat nahi.** Har run taaza code se hi
   chalti hai. Repo mein badlav push kijiye, agli run use utha legi.
 - **Samay India ka hai** (`TZ=Asia/Kolkata`), isliye bulletin ke ghante

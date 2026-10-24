@@ -1,10 +1,19 @@
 # SatyaYatra - poora pipeline GitHub Actions par, laptop ke bina.
 #
-# Har 20 minute ek run: ~15 minute tak wahi kaam jo laptop par sy_main.py
+# Ek run ~3 ghante tak wahi kaam karti hai jo laptop par sy_main.py
 # lagataar karta tha (Telegram dekhna, khabar dhoondhna, video banana,
-# approval ke baad YouTube). Phir hisaab (database, YouTube token, bani hui
-# video) encrypted roop mein GitHub cache mein chala jaata hai aur agli run
-# wahin se uthati hai. Poora tareeka aur Secrets ki suchi: CLOUD.md.
+# approval ke baad YouTube) - teen hisson mein, aur har hisse ke baad hisaab
+# (database, YouTube token, bani hui video) encrypted roop mein GitHub cache
+# mein bach jaata hai. Agli run wahin se uthati hai. Poora tareeka aur
+# Secrets ki suchi: CLOUD.md.
+#
+# KYUN 3 GHANTE, 15 MINUTE NAHI (24 Oct 2026): cron '*/20' likha hai, par
+# GitHub public repo ki scheduled run aksar 3-5 ghante mein ek hi chalata
+# hai (kabhi 13 ghante). 15 minute ki run ka matlab tha ki din ke zyadatar
+# hisse mein koi Telegram sun hi nahi raha tha - button tabhi chalta tha jab
+# dabate waqt ittefaq se run chal rahi ho. Ab run lambi hai, aur jab tak wo
+# chalti hai GitHub agli scheduled run ko katar mein rakhta hai - yaani
+# sunne wala lagbhag hamesha maujood.
 #
 # Haath se chalana: Actions -> SatyaYatra -> Run workflow.
 #   mode = run    - aam run (samay 'minutes' se)
@@ -24,7 +33,7 @@ on:
         default: run
       minutes:
         description: 'Kitne minute kaam (run mode)'
-        default: '15'
+        default: '60'
 
 # Ek waqt mein ek hi run. Do run ek saath chalti to dono ek hi purane
 # hisaab se shuru hoti aur ek ka kaam doosri mita deti.
@@ -44,7 +53,10 @@ jobs:
     # usi run mein chhoti video bhi ban sakti hai, aur 1-2 GB ki media
     # potli kholna/bandhna bhi. Baaki lambe kaam (drishya, cartoon) har run
     # mein [long] work_minutes tak hi chalte hain.
-    timeout-minutes: 180
+    #
+    # 3 hisse x 60 minute + har hisse ke ant ka chalta render/sign-in +
+    # setup. GitHub ki seema 360 hai.
+    timeout-minutes: 340
     env:
       TZ: Asia/Kolkata          # bulletin ke ghante wagairah India ke samay mein
       PYTHONUTF8: '1'
@@ -155,9 +167,13 @@ jobs:
             fi
           fi
 
-      - name: SatyaYatra
+      # Teen hisse. Har hisse ke baad hisaab cache mein - beech mein run mar
+      # jaye (runner gaya, seema khatam) to bhi zyada se zyada ek ghante ka
+      # kaam jaata hai, poore 3 ghante ka nahi.
+      - name: SatyaYatra (1/3)
+        id: sy1
         env:
-          SY_BUDGET_MINUTES: ${{ inputs.minutes || '15' }}
+          SY_BUDGET_MINUTES: ${{ inputs.minutes || '60' }}
           SY__GEMINI__API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SY__ANTHROPIC__API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SY__SARVAM__API_KEY: ${{ secrets.SARVAM_API_KEY }}
@@ -189,23 +205,121 @@ jobs:
       # warna Telegram ka offset aur beech ka kaam kho jaata. Par tabhi jab
       # purana hisaab theek se khula ho: na khula ho to khaali hisaab purane
       # ke upar nahi bachana hai.
-      - name: Hisaab bandho
+      - name: Hisaab bandho (1/3)
         id: pack
         if: always() && steps.unpack.outcome == 'success' && inputs.mode != 'check'
         env:
           MEDIA_RESTORED_KEY: ${{ steps.media.outputs.cache-matched-key }}
         run: cloud/state.sh pack
 
-      - name: Hisaab bachao (state)
+      - name: Hisaab bachao (state 1/3)
         if: always() && steps.pack.outcome == 'success'
         uses: actions/cache/save@v5
         with:
           path: .sy-cache/state.enc
           key: sy-state-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - name: Media bachao (video)
+      - name: Media bachao (video 1/3)
         if: always() && steps.pack.outcome == 'success' && steps.pack.outputs.media_changed == '1'
         uses: actions/cache/save@v5
         with:
           path: .sy-cache/media.enc
           key: ${{ steps.pack.outputs.media_key }}
+
+      - name: SatyaYatra (2/3)
+        id: sy2
+        # Sirf scheduled run mein; haath wali run ek hi hissa chalti hai.
+        if: success() && github.event_name == 'schedule'
+        env:
+          SY_BUDGET_MINUTES: '60'
+          SY__GEMINI__API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SY__ANTHROPIC__API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SY__SARVAM__API_KEY: ${{ secrets.SARVAM_API_KEY }}
+          SY__ELEVENLABS__API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          SY__PEXELS__API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          SY__PIXABAY__API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          SY__CONTACT__EMAIL: ${{ secrets.CONTACT_EMAIL }}
+          SY__TELEGRAM__BOT_TOKEN: ${{ secrets.SATYAYATRA_TELEGRAM_BOT_TOKEN }}
+          SY__TELEGRAM__CHAT_ID: ${{ secrets.SATYAYATRA_TELEGRAM_CHAT_ID }}
+          SY__YOUTUBE__DEVICE_CLIENT_ID: ${{ secrets.YOUTUBE_DEVICE_CLIENT_ID }}
+          SY__YOUTUBE__DEVICE_CLIENT_SECRET: ${{ secrets.YOUTUBE_DEVICE_CLIENT_SECRET }}
+          SY__SOCIAL__FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          SY__SOCIAL__FB_TOKEN: ${{ secrets.FB_TOKEN }}
+          SY__SOCIAL__IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          SY__SOCIAL__GCS_BUCKET: ${{ secrets.GCS_BUCKET }}
+          SY__HEYGEN__API_KEY: ${{ secrets.HEYGEN_API_KEY }}
+          SY__HEYGEN__AVATAR_ID: ${{ secrets.HEYGEN_AVATAR_ID }}
+          SY__HEYGEN__LOOK_SERIOUS: ${{ secrets.HEYGEN_LOOK_SERIOUS }}
+          SY__HEYGEN__LOOK_NEUTRAL: ${{ secrets.HEYGEN_LOOK_NEUTRAL }}
+          SY__HEYGEN__LOOK_POSITIVE: ${{ secrets.HEYGEN_LOOK_POSITIVE }}
+        run: python sy_cloud.py
+
+      - name: Hisaab bandho (2/3)
+        id: pack2
+        if: always() && (steps.sy2.outcome == 'success' || steps.sy2.outcome == 'failure')
+        env:
+          MEDIA_RESTORED_KEY: ${{ steps.pack.outputs.media_key }}
+        run: cloud/state.sh pack
+
+      - name: Hisaab bachao (state 2/3)
+        if: always() && steps.pack2.outcome == 'success'
+        uses: actions/cache/save@v5
+        with:
+          path: .sy-cache/state.enc
+          key: sy-state-${{ github.run_id }}-${{ github.run_attempt }}-2
+
+      - name: Media bachao (video 2/3)
+        if: always() && steps.pack2.outcome == 'success' && steps.pack2.outputs.media_changed == '1'
+        uses: actions/cache/save@v5
+        with:
+          path: .sy-cache/media.enc
+          key: ${{ steps.pack2.outputs.media_key }}
+
+      - name: SatyaYatra (3/3)
+        id: sy3
+        # Sirf scheduled run mein; haath wali run ek hi hissa chalti hai.
+        if: success() && github.event_name == 'schedule'
+        env:
+          SY_BUDGET_MINUTES: '60'
+          SY__GEMINI__API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SY__ANTHROPIC__API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SY__SARVAM__API_KEY: ${{ secrets.SARVAM_API_KEY }}
+          SY__ELEVENLABS__API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          SY__PEXELS__API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          SY__PIXABAY__API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          SY__CONTACT__EMAIL: ${{ secrets.CONTACT_EMAIL }}
+          SY__TELEGRAM__BOT_TOKEN: ${{ secrets.SATYAYATRA_TELEGRAM_BOT_TOKEN }}
+          SY__TELEGRAM__CHAT_ID: ${{ secrets.SATYAYATRA_TELEGRAM_CHAT_ID }}
+          SY__YOUTUBE__DEVICE_CLIENT_ID: ${{ secrets.YOUTUBE_DEVICE_CLIENT_ID }}
+          SY__YOUTUBE__DEVICE_CLIENT_SECRET: ${{ secrets.YOUTUBE_DEVICE_CLIENT_SECRET }}
+          SY__SOCIAL__FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          SY__SOCIAL__FB_TOKEN: ${{ secrets.FB_TOKEN }}
+          SY__SOCIAL__IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          SY__SOCIAL__GCS_BUCKET: ${{ secrets.GCS_BUCKET }}
+          SY__HEYGEN__API_KEY: ${{ secrets.HEYGEN_API_KEY }}
+          SY__HEYGEN__AVATAR_ID: ${{ secrets.HEYGEN_AVATAR_ID }}
+          SY__HEYGEN__LOOK_SERIOUS: ${{ secrets.HEYGEN_LOOK_SERIOUS }}
+          SY__HEYGEN__LOOK_NEUTRAL: ${{ secrets.HEYGEN_LOOK_NEUTRAL }}
+          SY__HEYGEN__LOOK_POSITIVE: ${{ secrets.HEYGEN_LOOK_POSITIVE }}
+        run: python sy_cloud.py
+
+      - name: Hisaab bandho (3/3)
+        id: pack3
+        if: always() && (steps.sy3.outcome == 'success' || steps.sy3.outcome == 'failure')
+        env:
+          MEDIA_RESTORED_KEY: ${{ steps.pack2.outputs.media_key }}
+        run: cloud/state.sh pack
+
+      - name: Hisaab bachao (state 3/3)
+        if: always() && steps.pack3.outcome == 'success'
+        uses: actions/cache/save@v5
+        with:
+          path: .sy-cache/state.enc
+          key: sy-state-${{ github.run_id }}-${{ github.run_attempt }}-3
+
+      - name: Media bachao (video 3/3)
+        if: always() && steps.pack3.outcome == 'success' && steps.pack3.outputs.media_changed == '1'
+        uses: actions/cache/save@v5
+        with:
+          path: .sy-cache/media.enc
+          key: ${{ steps.pack3.outputs.media_key }}

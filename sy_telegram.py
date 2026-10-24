@@ -303,6 +303,17 @@ def _clear():
 
 # Type kiye hue aadesh yahan jama hote hain. poll_decisions() inhe bharta
 # hai, take_commands() inhe uthata hai. Ek hi getUpdates dono laata hai.
+# Ye program kab se Telegram sun raha hai. Cloud par run ke beech koi
+# nahi sunta - kabhi ghanton tak (GitHub scheduled run der se chalata hai).
+# "Itne ghante jawab nahi aaya" ka faisla sirf tab, jab aapko is run mein
+# button dabane ka asli mauka mil chuka ho (listened_minutes dekhiye).
+LISTEN_START = time.time()
+
+
+def listened_minutes():
+    return (time.time() - LISTEN_START) / 60.0
+
+
 _cmds = []
 _notes = []     # (saada sandesh, kis sandesh ka reply) - sy_feedback ke liye
 _docs = []      # (file_id, file_name) - aapki bheji .db file (purana hisaab)
