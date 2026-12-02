@@ -34,7 +34,9 @@ Linux: X11 only (Wayland blocks capture/input).
 Open `https://YOUR-HOST/`, enter the passphrase. Add to Home Screen (iOS Share → Add to Home Screen; Android ⋮ → Install).
 
 Gestures (Trackpad mode): drag = move · tap = click · two-finger tap = right-click ·
-two-finger drag = scroll · tap then touch-and-hold = drag. "Direct touch" button switches to absolute pointing.
+two-finger drag = scroll · tap then touch-and-hold = drag.
+Zoom: pinch with two fingers (or ＋/－ buttons, Fit to reset); when zoomed, two-finger drag pans and the
+view follows the cursor. Zooming in switches the laptop to a sharper 1920px stream automatically. "Direct touch" button switches to absolute pointing.
 
 ## Security
 - Secret is checked with constant-time compare; 5 failures / 5 min lock the IP out. Use 16+ random chars.
