@@ -6,7 +6,15 @@
 ```
 No port-forwarding: the laptop only makes an outbound connection.
 
-## 1. Relay (any always-on machine with HTTPS)
+## One-click (Windows)
+Double-click `start.bat`. It installs packages, starts the relay + a Cloudflare tunnel + the agent,
+and opens a QR code. Scan it with the phone camera — it connects without typing the secret.
+The link changes on every start (free tunnel), so scan the new QR each time.
+The secret is stored in `secret.txt` (auto-generated; delete it to make a new one).
+Tip: right-click `start.bat` → Send to → Desktop (create shortcut).
+
+## Manual setup
+### 1. Relay (any always-on machine with HTTPS)
 ```
 pip install aiohttp
 RD_SECRET='a-long-random-passphrase' python server.py     # port 8765
@@ -14,7 +22,7 @@ RD_SECRET='a-long-random-passphrase' python server.py     # port 8765
 Put HTTPS in front (Cloudflare Tunnel / Caddy / nginx) — the phone needs `https://` and `wss://`.
 Quick start with no server: run it on the laptop and `cloudflared tunnel --url http://localhost:8765`.
 
-## 2. Laptop agent
+### 2. Laptop agent
 ```
 pip install -r requirements.txt
 RD_SECRET='same-passphrase' python agent.py wss://YOUR-HOST/ws/agent
@@ -22,7 +30,7 @@ RD_SECRET='same-passphrase' python agent.py wss://YOUR-HOST/ws/agent
 Windows: run in PowerShell with `$env:RD_SECRET='...'`. macOS: grant Screen Recording + Accessibility to your terminal.
 Linux: X11 only (Wayland blocks capture/input).
 
-## 3. Phone
+### 3. Phone
 Open `https://YOUR-HOST/`, enter the passphrase. Add to Home Screen (iOS Share → Add to Home Screen; Android ⋮ → Install).
 
 Gestures (Trackpad mode): drag = move · tap = click · two-finger tap = right-click ·

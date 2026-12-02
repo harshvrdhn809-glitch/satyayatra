@@ -77,6 +77,8 @@ function connect() {
 function showUI(on) { $('login').style.display = on ? 'none' : 'flex'; stage.style.display = $('bar').style.display = on ? 'block' : 'none'; $('bar').style.display = on ? 'flex' : 'none'; }
 $('go').onclick = connect;
 $('secret').onkeydown = e => e.key === 'Enter' && connect();
+const hk = new URLSearchParams(location.hash.slice(1)).get('k');
+if (hk) { sessionStorage.secret = hk; history.replaceState(null, '', '/'); }
 if (sessionStorage.secret) { $('secret').value = sessionStorage.secret; connect(); }
 
 // map canvas (object-fit: contain) to normalized coords

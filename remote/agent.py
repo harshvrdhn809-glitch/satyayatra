@@ -125,10 +125,10 @@ async def run(url: str):
                 task.cancel()
 
 
-async def main():
+async def main(url: str | None = None):
     if not SECRET:
         raise SystemExit("Set RD_SECRET (same value as the server).")
-    url = sys.argv[1] if len(sys.argv) > 1 else "ws://localhost:8765/ws/agent"
+    url = url or (sys.argv[1] if len(sys.argv) > 1 else "ws://localhost:8765/ws/agent")
     while True:  # reconnect forever
         try:
             await run(url)
