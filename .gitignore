@@ -42,3 +42,4 @@ youtube-token.seed
 remote/secret.txt
 remote/cloudflared.exe
 remote/phone-qr.png
+remote/phone-link.txt

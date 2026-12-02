@@ -62,7 +62,7 @@ function connect() {
   ws.onclose = e => {
     stage.style.display = $('bar').style.display = 'none'; $('login').style.display = 'flex';
     $('status').textContent = e.code === 4401 ? 'Wrong secret.' : e.code === 4429 ? 'Too many attempts. Wait 5 min.' : 'Disconnected.';
-    if (e.code !== 4401 && e.code !== 4429 && sessionStorage.secret) setTimeout(connect, 2000);
+    if (e.code !== 4401 && e.code !== 4429 && localStorage.secret) setTimeout(connect, 2000);
   };
   ws.onmessage = async ev => {
     if (typeof ev.data === 'string') {
@@ -74,14 +74,14 @@ function connect() {
     if (cv.width !== bmp.width || cv.height !== bmp.height) { cv.width = bmp.width; cv.height = bmp.height; }
     ctx.drawImage(bmp, 0, 0); bmp.close(); placeCursor();
   };
-  sessionStorage.secret = secret;
+  localStorage.secret = secret;
 }
 function showUI(on) { $('login').style.display = on ? 'none' : 'flex'; stage.style.display = $('bar').style.display = on ? 'block' : 'none'; $('bar').style.display = on ? 'flex' : 'none'; }
 $('go').onclick = connect;
 $('secret').onkeydown = e => e.key === 'Enter' && connect();
 const hk = new URLSearchParams(location.hash.slice(1)).get('k');
-if (hk) { sessionStorage.secret = hk; history.replaceState(null, '', '/'); }
-if (sessionStorage.secret) { $('secret').value = sessionStorage.secret; connect(); }
+if (hk) localStorage.secret = hk;  // hash kept so 'Add to Home Screen' remembers it (iOS apps get separate storage)
+if (localStorage.secret) { $('secret').value = localStorage.secret; connect(); }
 
 // map canvas (object-fit: contain) to normalized coords
 function rect() {
