@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>My Remote</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+  html,body{margin:0;height:100%;background:#000;color:#eee;font:15px system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+  #login{position:fixed;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;padding:24px}
+  #login input,#login button{width:100%;max-width:340px;padding:14px;border-radius:10px;border:1px solid #444;background:#111;color:#fff;font-size:16px}
+  #login button{background:#2563eb;border:0;font-weight:600}
+  #status{color:#9ca3af;min-height:1.2em;text-align:center}
+  #stage{position:fixed;inset:0 0 44px 0;display:none;touch-action:none}
+  canvas{width:100%;height:100%;object-fit:contain;display:block}
+  #cursor{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border:2px solid #22d3ee;border-radius:50%;pointer-events:none;background:rgba(34,211,238,.25)}
+  #bar{position:fixed;left:0;right:0;bottom:0;height:44px;display:none;gap:4px;padding:4px calc(4px + env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) 4px;background:#111;overflow-x:auto;white-space:nowrap}
+  #bar button{flex:0 0 auto;padding:0 12px;border:1px solid #333;border-radius:8px;background:#1f2937;color:#eee;font-size:14px}
+  #bar button.on{background:#2563eb}
+  #kbd{position:fixed;left:-1000px;top:0;opacity:0;width:10px;height:10px}
+</style>
+</head>
+<body>
+<div id="login">
+  <h2>My Remote</h2>
+  <input id="secret" type="password" placeholder="Secret passphrase" autocomplete="current-password">
+  <button id="go">Connect</button>
+  <div id="status"></div>
+</div>
+<div id="stage"><canvas id="cv"></canvas><div id="cursor"></div></div>
+<div id="bar">
+  <button id="bKbd">⌨ Keyboard</button>
+  <button id="bMode">Trackpad</button>
+  <button id="bRight">Right-click</button>
+  <button data-k="esc">Esc</button><button data-k="tab">Tab</button>
+  <button id="bCtrl">Ctrl</button><button id="bAlt">Alt</button><button id="bWin">Win</button>
+  <button data-k="up">↑</button><button data-k="down">↓</button><button data-k="left">←</button><button data-k="right">→</button>
+  <button data-k="enter">Enter</button><button data-k="backspace">⌫</button>
+  <button id="bQ">Quality: Med</button>
+  <button id="bFs">⛶</button>
+</div>
+<textarea id="kbd" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d'), stage = $('stage'), cur = $('cursor');
+let ws, pos = {x: .5, y: .5}, direct = false, pendingRight = false;
+const mods = {ctrl: false, alt: false, win: false};
+const send = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+
+function connect() {
+  const secret = $('secret').value; if (!secret) return;
+  $('status').textContent = 'Connecting…';
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/viewer');
+  ws.binaryType = 'blob';
+  ws.onopen = () => send({t: 'auth', secret});
+  ws.onclose = e => {
+    stage.style.display = $('bar').style.display = 'none'; $('login').style.display = 'flex';
+    $('status').textContent = e.code === 4401 ? 'Wrong secret.' : e.code === 4429 ? 'Too many attempts. Wait 5 min.' : 'Disconnected.';
+    if (e.code !== 4401 && e.code !== 4429 && sessionStorage.secret) setTimeout(connect, 2000);
+  };
+  ws.onmessage = async ev => {
+    if (typeof ev.data === 'string') {
+      const m = JSON.parse(ev.data);
+      if (m.t === 'agent') { $('status').textContent = m.on ? '' : 'Laptop agent offline.'; }
+      showUI(true); return;
+    }
+    const bmp = await createImageBitmap(ev.data);
+    if (cv.width !== bmp.width || cv.height !== bmp.height) { cv.width = bmp.width; cv.height = bmp.height; }
+    ctx.drawImage(bmp, 0, 0); bmp.close(); placeCursor();
+  };
+  sessionStorage.secret = secret;
+}
+function showUI(on) { $('login').style.display = on ? 'none' : 'flex'; stage.style.display = $('bar').style.display = on ? 'block' : 'none'; $('bar').style.display = on ? 'flex' : 'none'; }
+$('go').onclick = connect;
+$('secret').onkeydown = e => e.key === 'Enter' && connect();
+if (sessionStorage.secret) { $('secret').value = sessionStorage.secret; connect(); }
+
+// map canvas (object-fit: contain) to normalized coords
+function rect() {
+  const r = stage.getBoundingClientRect(), s = Math.min(r.width / cv.width, r.height / cv.height) || 1;
+  const w = cv.width * s, h = cv.height * s;
+  return {l: r.left + (r.width - w) / 2, t: r.top + (r.height - h) / 2, w, h};
+}
+function placeCursor() { const r = rect(); cur.style.left = (r.l + pos.x * r.w) + 'px'; cur.style.top = (r.t + pos.y * r.h) + 'px'; }
+const clamp = v => Math.max(0, Math.min(1, v));
+
+// --- touch gestures ---
+let t0 = null, tStart = 0, moved = false, lastTap = 0, dragging = false, scrollAcc = 0, scrollAccX = 0, mt = 0;
+const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+stage.addEventListener('touchstart', e => {
+  e.preventDefault();
+  if (e.touches.length === 1) {
+    const t = e.touches[0]; t0 = {x: t.clientX, y: t.clientY, n: 1}; tStart = Date.now(); moved = false;
+    if (direct) { const r = rect(); pos = {x: clamp((t.clientX - r.l) / r.w), y: clamp((t.clientY - r.t) / r.h)}; send({t: 'move', ...pos}); placeCursor(); }
+    if (tStart - lastTap < 300) { dragging = true; send({t: 'down', b: 'left', ...pos}); }  // tap, then touch+hold = drag
+  } else if (e.touches.length === 2) {
+    t0 = {x: e.touches[0].clientY, n: 2, y: e.touches[0].clientY}; tStart = Date.now(); moved = false; scrollAcc = scrollAccX = 0;
+  }
+}, {passive: false});
+stage.addEventListener('touchmove', e => {
+  e.preventDefault(); if (!t0) return;
+  if (e.touches.length === 1 && t0.n === 1) {
+    const t = e.touches[0], dx = t.clientX - t0.x, dy = t.clientY - t0.y;
+    if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+    const r = rect();
+    if (direct) pos = {x: clamp((t.clientX - r.l) / r.w), y: clamp((t.clientY - r.t) / r.h)};
+    else pos = {x: clamp(pos.x + dx * 1.6 / r.w), y: clamp(pos.y + dy * 1.6 / r.h)};
+    t0.x = t.clientX; t0.y = t.clientY;
+    const now = Date.now(); if (now - mt > 16) { mt = now; send({t: 'move', ...pos}); }
+    placeCursor();
+  } else if (e.touches.length === 2) {
+    const y = e.touches[0].clientY, dy = y - t0.y; t0.y = y;
+    if (Math.abs(dy) > 0) moved = true;
+    scrollAcc += dy / 12; const n = Math.trunc(scrollAcc);
+    if (n) { scrollAcc -= n; send({t: 'scroll', dy: n}); }   // natural direction
+  }
+}, {passive: false});
+stage.addEventListener('touchend', e => {
+  e.preventDefault();
+  if (dragging) { send({t: 'up', b: 'left', ...pos}); dragging = false; lastTap = 0; t0 = null; return; }
+  if (e.touches.length) return;
+  const quick = Date.now() - tStart < 250;
+  if (t0 && quick && !moved) {
+    if (t0.n === 2) send({t: 'click', b: 'right', ...pos});
+    else if (pendingRight) { send({t: 'click', b: 'right', ...pos}); pendingRight = false; $('bRight').classList.remove('on'); }
+    else { send({t: 'click', b: 'left', ...pos}); lastTap = Date.now(); }
+  }
+  t0 = null;
+}, {passive: false});
+
+// --- keyboard ---
+const kbd = $('kbd');
+$('bKbd').onclick = () => (document.activeElement === kbd ? kbd.blur() : kbd.focus());
+kbd.addEventListener('input', e => {
+  if (e.inputType === 'deleteContentBackward') send({t: 'key', key: 'backspace'});
+  else if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') send({t: 'key', key: 'enter'});
+  else if (e.data) {
+    if (activeMods().length && e.data.length === 1) send({t: 'key', key: e.data.toLowerCase(), mods: activeMods()});
+    else send({t: 'text', s: e.data});
+  }
+  kbd.value = '';
+});
+kbd.addEventListener('keydown', e => {  // hardware / special keys
+  const map = {Enter: 'enter', Backspace: 'backspace', Tab: 'tab', Escape: 'esc', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right'};
+  if (map[e.key]) { e.preventDefault(); send({t: 'key', key: map[e.key], mods: activeMods()}); }
+});
+const activeMods = () => Object.keys(mods).filter(k => mods[k]);
+for (const [id, k] of [['bCtrl', 'ctrl'], ['bAlt', 'alt'], ['bWin', 'win']])
+  $(id).onclick = () => { mods[k] = !mods[k]; $(id).classList.toggle('on', mods[k]); };
+document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => send({t: 'key', key: b.dataset.k, mods: activeMods()}));
+$('bRight').onclick = () => { pendingRight = !pendingRight; $('bRight').classList.toggle('on', pendingRight); };
+$('bMode').onclick = () => { direct = !direct; $('bMode').textContent = direct ? 'Direct touch' : 'Trackpad'; };
+const Q = [['Low', 40, 960], ['Med', 55, 1280], ['High', 75, 1920]]; let qi = 1;
+$('bQ').onclick = () => { qi = (qi + 1) % 3; $('bQ').textContent = 'Quality: ' + Q[qi][0]; send({t: 'quality', q: Q[qi][1], w: Q[qi][2]}); };
+$('bFs').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
+addEventListener('resize', placeCursor);
+</script>
+</body>
+</html>
