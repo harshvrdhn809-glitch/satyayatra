@@ -30,9 +30,14 @@ def ok_secret(given: str) -> bool:
     return bool(SECRET) and hmac.compare_digest(given.encode(), SECRET.encode())
 
 
+SEND_TIMEOUT = 10  # a phone that can't take data for this long is treated as gone
+
+
 class Room:
     agent: web.WebSocketResponse | None = None
     viewer: web.WebSocketResponse | None = None
+    frame: bytes | None = None          # only the newest frame is kept; older ones are dropped
+    frame_ready = asyncio.Event()
 
 
 room = Room()
@@ -55,15 +60,24 @@ async def authenticate(ws: web.WebSocketResponse, ip: str) -> bool:
 
 
 async def safe_send(ws, *, text=None, data=None):
+    """Send without ever stalling the caller for long; drop the peer if it is stuck."""
     if ws is None or ws.closed:
         return
     try:
-        if text is not None:
-            await ws.send_str(text)
-        else:
-            await ws.send_bytes(data)
-    except ConnectionError:
-        pass
+        coro = ws.send_str(text) if text is not None else ws.send_bytes(data)
+        await asyncio.wait_for(coro, SEND_TIMEOUT)
+    except (ConnectionError, asyncio.TimeoutError, RuntimeError):
+        asyncio.ensure_future(ws.close())
+
+
+async def frame_pump(ws: web.WebSocketResponse):
+    """Per-viewer sender: delivers the latest frame, skipping any it was too slow for."""
+    while not ws.closed:
+        await room.frame_ready.wait()
+        room.frame_ready.clear()
+        data, room.frame = room.frame, None
+        if data is not None:
+            await safe_send(ws, data=data)
 
 
 async def agent_ws(request: web.Request):
@@ -79,9 +93,10 @@ async def agent_ws(request: web.Request):
     try:
         async for msg in ws:
             if msg.type == WSMsgType.BINARY:
-                await safe_send(room.viewer, data=msg.data)
+                room.frame = msg.data          # hand off; never wait on the phone here
+                room.frame_ready.set()
             elif msg.type == WSMsgType.TEXT:
-                await safe_send(room.viewer, text=msg.data)
+                asyncio.ensure_future(safe_send(room.viewer, text=msg.data))
     finally:
         if room.agent is ws:
             room.agent = None
@@ -90,13 +105,15 @@ async def agent_ws(request: web.Request):
 
 
 async def viewer_ws(request: web.Request):
-    ws = web.WebSocketResponse(max_msg_size=64 * 1024, heartbeat=20)
+    ws = web.WebSocketResponse(max_msg_size=64 * 1024, heartbeat=10)
     await ws.prepare(request)
     if not await authenticate(ws, request.remote or "?"):
         return ws
     if room.viewer and not room.viewer.closed:
         await room.viewer.close()
     room.viewer = ws
+    room.frame = None
+    pump = asyncio.create_task(frame_pump(ws))
     await safe_send(ws, text=json.dumps({"t": "agent", "on": bool(room.agent and not room.agent.closed)}))
     await safe_send(room.agent, text=json.dumps({"t": "viewer", "on": True}))
     try:
@@ -104,6 +121,7 @@ async def viewer_ws(request: web.Request):
             if msg.type == WSMsgType.TEXT:
                 await safe_send(room.agent, text=msg.data)
     finally:
+        pump.cancel()
         if room.viewer is ws:
             room.viewer = None
             await safe_send(room.agent, text=json.dumps({"t": "viewer", "on": False}))

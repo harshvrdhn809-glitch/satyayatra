@@ -49,17 +49,19 @@
 <script>
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d'), stage = $('stage'), cur = $('cursor');
-let ws, pos = {x: .5, y: .5}, direct = false, pendingRight = false;
+let ws, pos = {x: .5, y: .5}, direct = false, pendingRight = false, paused = false;
 const mods = {ctrl: false, alt: false, win: false};
 const send = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 
 function connect() {
-  const secret = $('secret').value; if (!secret) return;
+  const secret = $('secret').value; if (!secret || paused) return;
+  if (ws && ws.readyState <= 1) return;  // already connecting / connected
   $('status').textContent = 'Connecting…';
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/viewer');
   ws.binaryType = 'blob';
   ws.onopen = () => send({t: 'auth', secret});
   ws.onclose = e => {
+    if (paused) return;  // we closed it ourselves because the app went to background
     stage.style.display = $('bar').style.display = 'none'; $('login').style.display = 'flex';
     $('status').textContent = e.code === 4401 ? 'Wrong secret.' : e.code === 4429 ? 'Too many attempts. Wait 5 min.' : 'Disconnected.';
     if (e.code !== 4401 && e.code !== 4429 && localStorage.secret) setTimeout(connect, 2000);
@@ -73,6 +75,7 @@ function connect() {
     const bmp = await createImageBitmap(ev.data);
     if (cv.width !== bmp.width || cv.height !== bmp.height) { cv.width = bmp.width; cv.height = bmp.height; }
     ctx.drawImage(bmp, 0, 0); bmp.close(); placeCursor();
+    send({t: 'ack'});  // lets the laptop send the next frame
   };
   localStorage.secret = secret;
 }
@@ -204,6 +207,12 @@ const Q = [['Low', 40, 960], ['Med', 55, 1280], ['High', 75, 1920]]; let qi = 1;
 $('bQ').onclick = () => { qi = (qi + 1) % 3; $('bQ').textContent = 'Quality: ' + Q[qi][0]; send({t: 'quality', q: Q[qi][1], w: Q[qi][2]}); };
 $('bFs').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
 addEventListener('resize', applyView);
+// Browser closed/minimised or phone locked: disconnect cleanly so the laptop stops streaming.
+function goBackground() { if (paused) return; paused = true; if (ws) ws.close(1000, 'background'); }
+function goForeground() { if (!paused) return; paused = false; $('status').textContent = 'Reconnecting…'; connect(); }
+document.addEventListener('visibilitychange', () => document.hidden ? goBackground() : goForeground());
+addEventListener('pagehide', goBackground);
+addEventListener('pageshow', goForeground);
 const center = () => [stage.clientWidth / 2, stage.clientHeight / 2];
 $('bZin').onclick = () => { zoomAt(view.z * 1.5, ...center()); keepCursorVisible(); };
 $('bZout').onclick = () => zoomAt(view.z / 1.5, ...center());

@@ -24,6 +24,7 @@ SECRET = os.environ.get("RD_SECRET", "")
 MAX_W = int(os.environ.get("RD_MAX_W", "1280"))
 FPS = int(os.environ.get("RD_FPS", "10"))
 QUALITY = int(os.environ.get("RD_QUALITY", "55"))
+MAX_INFLIGHT = 2  # never queue more than this many frames ahead of the phone
 
 mouse, keyboard = Mouse(), Keyboard()
 BUTTONS = {"left": Button.left, "right": Button.right, "middle": Button.middle}
@@ -94,15 +95,19 @@ async def run(url: str):
             print("connected; waiting for phone")
             watching, quality, max_w = False, QUALITY, MAX_W
             last, interval = b"", 1 / FPS
+            inflight, last_ack = 0, time.time()  # frames sent but not yet shown on the phone
 
             async def pump():
-                nonlocal last
+                nonlocal last, inflight
                 while True:
                     start = time.time()
-                    if watching:
+                    if inflight and time.time() - last_ack > 5:
+                        inflight = 0  # phone asleep or an ack was lost: allow a probe frame
+                    if watching and inflight < MAX_INFLIGHT:
                         data = await loop.run_in_executor(None, screen.grab, quality, max_w)
                         if data != last:
                             last = data
+                            inflight += 1
                             await ws.send_bytes(data)
                     await asyncio.sleep(max(0.01, interval - (time.time() - start)))
 
@@ -112,8 +117,10 @@ async def run(url: str):
                     if msg.type != aiohttp.WSMsgType.TEXT:
                         continue
                     m = json.loads(msg.data)
-                    if m.get("t") == "viewer":
-                        watching, last = bool(m["on"]), b""
+                    if m.get("t") == "ack":
+                        inflight, last_ack = max(0, inflight - 1), time.time()
+                    elif m.get("t") == "viewer":
+                        watching, last, inflight, last_ack = bool(m["on"]), b"", 0, time.time()
                         print("phone", "connected" if watching else "left")
                     elif m.get("t") == "quality":
                         quality = max(20, min(90, int(m.get("q", quality))))
@@ -123,6 +130,7 @@ async def run(url: str):
                         await loop.run_in_executor(None, handle_input, screen, m)
             finally:
                 task.cancel()
+        print("disconnected from relay")
 
 
 async def main(url: str | None = None):
