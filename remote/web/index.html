@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>My Remote</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+  html,body{margin:0;height:100%;background:#000;color:#eee;font:15px system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+  #login{position:fixed;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;padding:24px}
+  #login input,#login button{width:100%;max-width:340px;padding:14px;border-radius:10px;border:1px solid #444;background:#111;color:#fff;font-size:16px}
+  #login button{background:#2563eb;border:0;font-weight:600}
+  #status{color:#9ca3af;min-height:1.2em;text-align:center}
+  #stage{position:fixed;inset:0 0 44px 0;display:none;touch-action:none}
+  #stage{overflow:hidden}
+  canvas{width:100%;height:100%;object-fit:contain;display:block;transform-origin:0 0}
+  #cursor{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border:2px solid #22d3ee;border-radius:50%;pointer-events:none;background:rgba(34,211,238,.25)}
+  #bar{position:fixed;left:0;right:0;bottom:0;height:44px;display:none;gap:4px;padding:4px calc(4px + env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) 4px;background:#111;overflow-x:auto;white-space:nowrap}
+  #bar button{flex:0 0 auto;padding:0 12px;border:1px solid #333;border-radius:8px;background:#1f2937;color:#eee;font-size:14px}
+  #bar button.on{background:#2563eb}
+  #kbd{position:fixed;left:-1000px;top:0;opacity:0;width:10px;height:10px}
+</style>
+</head>
+<body>
+<div id="login">
+  <h2>My Remote</h2>
+  <input id="secret" type="password" placeholder="Secret passphrase" autocomplete="current-password">
+  <button id="go">Connect</button>
+  <div id="status"></div>
+</div>
+<div id="stage"><canvas id="cv"></canvas><div id="cursor"></div></div>
+<div id="bar">
+  <button id="bKbd">⌨ Keyboard</button>
+  <button id="bMode">Trackpad</button>
+  <button id="bZin">＋</button><button id="bZout">－</button><button id="bFit">Fit</button>
+  <button id="bRight">Right-click</button>
+  <button data-k="esc">Esc</button><button data-k="tab">Tab</button>
+  <button id="bCtrl">Ctrl</button><button id="bAlt">Alt</button><button id="bWin">Win</button>
+  <button data-k="up">↑</button><button data-k="down">↓</button><button data-k="left">←</button><button data-k="right">→</button>
+  <button data-k="enter">Enter</button><button data-k="backspace">⌫</button>
+  <button id="bQ">Quality: Med</button>
+  <button id="bFs">⛶</button>
+</div>
+<textarea id="kbd" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d'), stage = $('stage'), cur = $('cursor');
+let ws, pos = {x: .5, y: .5}, direct = false, pendingRight = false, paused = false;
+const mods = {ctrl: false, alt: false, win: false};
+const send = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+
+function connect() {
+  const secret = $('secret').value; if (!secret || paused) return;
+  if (ws && ws.readyState <= 1) return;  // already connecting / connected
+  $('status').textContent = 'Connecting…';
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/viewer');
+  ws.binaryType = 'blob';
+  ws.onopen = () => send({t: 'auth', secret});
+  ws.onclose = e => {
+    if (paused) return;  // we closed it ourselves because the app went to background
+    stage.style.display = $('bar').style.display = 'none'; $('login').style.display = 'flex';
+    $('status').textContent = e.code === 4401 ? 'Wrong secret.' : e.code === 4429 ? 'Too many attempts. Wait 5 min.' : 'Disconnected.';
+    if (e.code !== 4401 && e.code !== 4429 && localStorage.secret) setTimeout(connect, 2000);
+  };
+  ws.onmessage = async ev => {
+    if (typeof ev.data === 'string') {
+      const m = JSON.parse(ev.data);
+      if (m.t === 'agent') { $('status').textContent = m.on ? '' : 'Laptop agent offline.'; }
+      showUI(true); return;
+    }
+    const bmp = await createImageBitmap(ev.data);
+    if (cv.width !== bmp.width || cv.height !== bmp.height) { cv.width = bmp.width; cv.height = bmp.height; }
+    ctx.drawImage(bmp, 0, 0); bmp.close(); placeCursor();
+    send({t: 'ack'});  // lets the laptop send the next frame
+  };
+  localStorage.secret = secret;
+}
+function showUI(on) { $('login').style.display = on ? 'none' : 'flex'; stage.style.display = $('bar').style.display = on ? 'block' : 'none'; $('bar').style.display = on ? 'flex' : 'none'; }
+$('go').onclick = connect;
+$('secret').onkeydown = e => e.key === 'Enter' && connect();
+const hk = new URLSearchParams(location.hash.slice(1)).get('k');
+if (hk) localStorage.secret = hk;  // hash kept so 'Add to Home Screen' remembers it (iOS apps get separate storage)
+if (localStorage.secret) { $('secret').value = localStorage.secret; connect(); }
+
+// map canvas (object-fit: contain) to normalized coords
+function rect() {
+  const r = stage.getBoundingClientRect(), s = Math.min(r.width / cv.width, r.height / cv.height) || 1;
+  const w = cv.width * s, h = cv.height * s;
+  return {l: r.left + ((r.width - w) / 2) * view.z + view.x, t: r.top + ((r.height - h) / 2) * view.z + view.y, w: w * view.z, h: h * view.z};
+}
+// --- zoom / pan (view.z = zoom, view.x/y = pan in px) ---
+const view = {z: 1, x: 0, y: 0};
+let hiRes = false;
+function applyView() {
+  const W = stage.clientWidth, H = stage.clientHeight;
+  view.z = Math.max(1, Math.min(6, view.z));
+  view.x = Math.min(0, Math.max(W - W * view.z, view.x));
+  view.y = Math.min(0, Math.max(H - H * view.z, view.y));
+  cv.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.z})`;
+  const want = view.z > 1.4;  // sharper picture when zoomed in
+  if (want !== hiRes) { hiRes = want; send(want ? {t: 'quality', q: 70, w: 1920} : {t: 'quality', q: Q[qi][1], w: Q[qi][2]}); }
+  placeCursor();
+}
+function zoomAt(z, cx, cy) {  // cx,cy relative to stage; keep that point fixed
+  const k = Math.max(1, Math.min(6, z)) / view.z;
+  view.x = cx - (cx - view.x) * k; view.y = cy - (cy - view.y) * k; view.z *= k; applyView();
+}
+function keepCursorVisible() {
+  if (view.z === 1) return;
+  const r = rect(), sr = stage.getBoundingClientRect(), m = 40;
+  const cx = r.l + pos.x * r.w - sr.left, cy = r.t + pos.y * r.h - sr.top;
+  if (cx < m) view.x += m - cx; else if (cx > sr.width - m) view.x -= cx - (sr.width - m);
+  if (cy < m) view.y += m - cy; else if (cy > sr.height - m) view.y -= cy - (sr.height - m);
+  applyView();
+}
+function placeCursor() { const r = rect(); cur.style.left = (r.l + pos.x * r.w) + 'px'; cur.style.top = (r.t + pos.y * r.h) + 'px'; }
+const clamp = v => Math.max(0, Math.min(1, v));
+
+// --- touch gestures ---
+let t0 = null, tStart = 0, moved = false, lastTap = 0, dragging = false, scrollAcc = 0, scrollAccX = 0, mt = 0;
+const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+stage.addEventListener('touchstart', e => {
+  e.preventDefault();
+  if (e.touches.length === 1) {
+    const t = e.touches[0]; t0 = {x: t.clientX, y: t.clientY, n: 1}; tStart = Date.now(); moved = false;
+    if (direct) { const r = rect(); pos = {x: clamp((t.clientX - r.l) / r.w), y: clamp((t.clientY - r.t) / r.h)}; send({t: 'move', ...pos}); placeCursor(); }
+    if (tStart - lastTap < 300) { dragging = true; send({t: 'down', b: 'left', ...pos}); }  // tap, then touch+hold = drag
+  } else if (e.touches.length === 2) {
+    const [a, b] = e.touches, sr = stage.getBoundingClientRect();
+    t0 = {n: 2, y: (a.clientY + b.clientY) / 2, d0: dist(a, b), mode: null, z0: view.z, vx: view.x, vy: view.y,
+          mx: (a.clientX + b.clientX) / 2 - sr.left, my: (a.clientY + b.clientY) / 2 - sr.top};
+    tStart = Date.now(); moved = false; scrollAcc = scrollAccX = 0;
+  }
+}, {passive: false});
+stage.addEventListener('touchmove', e => {
+  e.preventDefault(); if (!t0) return;
+  if (e.touches.length === 1 && t0.n === 1) {
+    const t = e.touches[0], dx = t.clientX - t0.x, dy = t.clientY - t0.y;
+    if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+    const r = rect();
+    if (direct) pos = {x: clamp((t.clientX - r.l) / r.w), y: clamp((t.clientY - r.t) / r.h)};
+    else pos = {x: clamp(pos.x + dx * 1.6 / r.w), y: clamp(pos.y + dy * 1.6 / r.h)};
+    t0.x = t.clientX; t0.y = t.clientY;
+    const now = Date.now(); if (now - mt > 16) { mt = now; send({t: 'move', ...pos}); }
+    if (!direct) keepCursorVisible(); placeCursor();
+  } else if (e.touches.length === 2) {
+    if (t0.n !== 2) return;
+    const [a, b] = e.touches, sr = stage.getBoundingClientRect(), d = dist(a, b);
+    const mx = (a.clientX + b.clientX) / 2 - sr.left, my = (a.clientY + b.clientY) / 2 - sr.top;
+    if (!t0.mode) {
+      if (Math.abs(d - t0.d0) > 25) t0.mode = 'zoom';
+      else if (Math.abs(my - t0.my) > 12 || Math.abs(mx - t0.mx) > 12) t0.mode = view.z > 1 ? 'pan' : 'scroll';
+      else return;
+      moved = true;
+    }
+    if (t0.mode === 'zoom' || t0.mode === 'pan') {  // pinch zooms, moving both fingers pans
+      const z = t0.mode === 'zoom' ? Math.max(1, Math.min(6, t0.z0 * d / t0.d0)) : t0.z0;
+      const cx = (t0.mx - t0.vx) / t0.z0, cy = (t0.my - t0.vy) / t0.z0;
+      view.z = z; view.x = mx - cx * z; view.y = my - cy * z; applyView();
+    } else {
+      const dy = my - (t0.y - sr.top); t0.y = my + sr.top;
+      scrollAcc += dy / 12; const n = Math.trunc(scrollAcc);
+      if (n) { scrollAcc -= n; send({t: 'scroll', dy: n}); }   // natural direction
+    }
+  }
+}, {passive: false});
+stage.addEventListener('touchend', e => {
+  e.preventDefault();
+  if (dragging) { send({t: 'up', b: 'left', ...pos}); dragging = false; lastTap = 0; t0 = null; return; }
+  if (e.touches.length) return;
+  const quick = Date.now() - tStart < 250;
+  if (t0 && quick && !moved) {
+    if (t0.n === 2) send({t: 'click', b: 'right', ...pos});
+    else if (pendingRight) { send({t: 'click', b: 'right', ...pos}); pendingRight = false; $('bRight').classList.remove('on'); }
+    else { send({t: 'click', b: 'left', ...pos}); lastTap = Date.now(); }
+  }
+  t0 = null;
+}, {passive: false});
+
+// --- keyboard ---
+const kbd = $('kbd');
+$('bKbd').onclick = () => (document.activeElement === kbd ? kbd.blur() : kbd.focus());
+kbd.addEventListener('input', e => {
+  if (e.inputType === 'deleteContentBackward') send({t: 'key', key: 'backspace'});
+  else if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') send({t: 'key', key: 'enter'});
+  else if (e.data) {
+    if (activeMods().length && e.data.length === 1) send({t: 'key', key: e.data.toLowerCase(), mods: activeMods()});
+    else send({t: 'text', s: e.data});
+  }
+  kbd.value = '';
+});
+kbd.addEventListener('keydown', e => {  // hardware / special keys
+  const map = {Enter: 'enter', Backspace: 'backspace', Tab: 'tab', Escape: 'esc', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right'};
+  if (map[e.key]) { e.preventDefault(); send({t: 'key', key: map[e.key], mods: activeMods()}); }
+});
+const activeMods = () => Object.keys(mods).filter(k => mods[k]);
+for (const [id, k] of [['bCtrl', 'ctrl'], ['bAlt', 'alt'], ['bWin', 'win']])
+  $(id).onclick = () => { mods[k] = !mods[k]; $(id).classList.toggle('on', mods[k]); };
+document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => send({t: 'key', key: b.dataset.k, mods: activeMods()}));
+$('bRight').onclick = () => { pendingRight = !pendingRight; $('bRight').classList.toggle('on', pendingRight); };
+$('bMode').onclick = () => { direct = !direct; $('bMode').textContent = direct ? 'Direct touch' : 'Trackpad'; };
+const Q = [['Low', 40, 960], ['Med', 55, 1280], ['High', 75, 1920]]; let qi = 1;
+$('bQ').onclick = () => { qi = (qi + 1) % 3; $('bQ').textContent = 'Quality: ' + Q[qi][0]; send({t: 'quality', q: Q[qi][1], w: Q[qi][2]}); };
+$('bFs').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
+addEventListener('resize', applyView);
+// Browser closed/minimised or phone locked: disconnect cleanly so the laptop stops streaming.
+function goBackground() { if (paused) return; paused = true; if (ws) ws.close(1000, 'background'); }
+function goForeground() { if (!paused) return; paused = false; $('status').textContent = 'Reconnecting…'; connect(); }
+document.addEventListener('visibilitychange', () => document.hidden ? goBackground() : goForeground());
+addEventListener('pagehide', goBackground);
+addEventListener('pageshow', goForeground);
+const center = () => [stage.clientWidth / 2, stage.clientHeight / 2];
+$('bZin').onclick = () => { zoomAt(view.z * 1.5, ...center()); keepCursorVisible(); };
+$('bZout').onclick = () => zoomAt(view.z / 1.5, ...center());
+$('bFit').onclick = () => { view.z = 1; view.x = view.y = 0; applyView(); };
+</script>
+</body>
+</html>
